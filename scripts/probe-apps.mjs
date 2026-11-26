@@ -564,6 +564,19 @@ function buildRemoteDiscoverScript(appRoot, doFetch) {
     '  fi',
     '  echo "@append@"',
     'done',
+    'echo "@caddy@"',
+    'cat /etc/caddy/Caddyfile 2>/dev/null',
+    'cat /etc/caddy/conf.d/* 2>/dev/null',
+    'echo "@caddyend@"',
+    'echo "@admins@"',
+    'if command -v curl >/dev/null 2>&1; then',
+    '  for p in $(ss -tln 2>/dev/null | awk \'/127\\.0\\.0\\.1:/ { s=$4; sub(/.*127\\.0\\.0\\.1:/,"",s); sub(/[^0-9].*/,"",s); if (s!="") print s }\' | sort -u); do',
+    '    a=$(curl -sL -m 1 -o /dev/null -w "%{http_code}|%{size_download}|%{content_type}" "http://127.0.0.1:$p/admin" 2>/dev/null)',
+    '    r=$(curl -sL -m 1 -o /dev/null -w "%{http_code}|%{size_download}|%{content_type}" "http://127.0.0.1:$p/__mh_probe_404__" 2>/dev/null)',
+    '    [ "${a%%|*}" != "000" ] && echo "@adminprobe@ $p|$a|$r"',
+    '  done',
+    'fi',
+    'echo "@adminsend@"',
     'echo "@end@"',
   ].join('\n')
 }
@@ -572,9 +585,24 @@ function buildRemoteDiscoverScript(appRoot, doFetch) {
 function parseRemoteDiscoverOutput(out) {
   const lines = out.split('\n')
   if (!lines.includes('@end@')) return null
-  const res = { root: '', self: 0, dirs: [], ports: [], cwds: new Map(), gitByDir: new Map(), err: '' }
+  const res = { root: '', self: 0, dirs: [], ports: [], cwds: new Map(), gitByDir: new Map(), caddy: '', adminProbes: new Map(), err: '' }
   let cur = null
+  let inCaddy = false
   for (const line of lines) {
+    if (line === '@caddy@') { inCaddy = true; continue }
+    if (line === '@caddyend@') { inCaddy = false; continue }
+    if (inCaddy) { res.caddy += line + '\n'; continue }
+    if (line.startsWith('@adminprobe@ ')) {
+      const [port, ...rest] = line.slice(12).trim().split('|')
+      const nums = rest.slice(0, 6)
+      if (Number(port) > 0 && nums.length >= 6) {
+        res.adminProbes.set(Number(port), {
+          admin: { code: Number(nums[0]), size: Number(nums[1]), type: String(nums[2] || '').trim() },
+          random: { code: Number(nums[3]), size: Number(nums[4]), type: String(nums[5] || '').trim() },
+        })
+      }
+      continue
+    }
     if (line.startsWith('@err@ ')) { res.err = line.slice(6).trim(); continue }
     if (line.startsWith('@root@ ')) { res.root = line.slice(7).trim(); continue }
     if (line.startsWith('@self@ ')) { res.self = Number(line.slice(7).trim()) || 0; continue }
@@ -690,8 +718,89 @@ function remoteSshArgs(host) {
   return args
 }
 
-/** 带退避重试的远程主机发现：连接失败/超时/输出中断自动重试，仍失败返回 { error } */
-async function discoverRemoteHost(host, doFetch, now) {
+/** 反代配置解析：Caddyfile → [{ backendPort, url, port, scheme, host, path }]。
+ *  只处理常见站点块 + reverse_proxy（含 handle_path /handle_path 路径前缀），
+ *  用于把「Caddy:80/8443 → 127.0.0.1:19002/8788」映射回应用目录。 */
+function caddyAddress(addr, fallbackHost) {
+  let s = String(addr || '').trim().replace(/,$/, '')
+  if (!s) return null
+  let scheme = ''
+  const sm = s.match(/^([a-z][a-z0-9+.-]*):\/\//i)
+  if (sm) { scheme = sm[1].toLowerCase(); s = s.slice(sm[0].length) }
+  s = s.split('/')[0]
+  let host = s
+  let port = 0
+  const pm = s.match(/:(\d+)$/)
+  if (pm) { port = Number(pm[1]); host = s.slice(0, pm.index) }
+  if (host.startsWith('[') && host.endsWith(']')) host = host.slice(1, -1)
+  if (!host) host = fallbackHost || ''
+  if (!host) return null
+  if (!scheme) scheme = port === 80 ? 'http' : 'https'
+  if (!port) port = scheme === 'http' ? 80 : 443
+  const defaultPort = scheme === 'http' ? 80 : 443
+  return { scheme, host, port, url: `${scheme}://${host}${port === defaultPort ? '' : ':' + port}` }
+}
+
+function joinProxyUrl(base, path) {
+  if (!path || path === '/') return base
+  const p = `/${String(path).replace(/^\/+/, '').replace(/\*+$/, '').replace(/\/+$/, '')}`
+  return p === '/' ? base : base + p
+}
+
+function parseCaddyfile(text, fallbackHost) {
+  const out = []
+  if (!text) return out
+  const lines = text.split('\n').map((l) => l.replace(/#.*$/, '').trim()).filter(Boolean)
+  let depth = 0
+  let site = null
+  let pathCtx = ''
+  for (const line of lines) {
+    if (!site) {
+      if (!line.endsWith('{')) continue
+      const head = line.slice(0, -1).trim()
+      if (!head || head.startsWith('(') || /^import\b/.test(head)) continue
+      const parsed = head.split(',').map((a) => caddyAddress(a.trim(), fallbackHost)).filter(Boolean)
+      if (!parsed.length) continue
+      site = parsed
+      depth = 1
+      pathCtx = ''
+      continue
+    }
+    if (line.startsWith('}')) {
+      depth -= 1
+      if (depth <= 0) { site = null; depth = 0 }
+      if (depth <= 1) pathCtx = ''
+      continue
+    }
+    const handle = line.match(/^(?:handle_path|handle|route)\s+([^\s{]+)\s*\{$/)
+    if (handle) { pathCtx = handle[1]; depth += 1; continue }
+    if (line.endsWith('{')) { depth += 1; continue }
+    const rp = line.match(/^reverse_proxy\s+(.+)$/)
+    if (!rp) continue
+    const tokens = rp[1].trim().split(/\s+/)
+    let path = pathCtx
+    if (tokens[0]?.startsWith('/')) path = tokens.shift()
+    const upstream = tokens.find((t) => /:\d+$/.test(t))
+    const pm = upstream?.match(/:(\d+)$/)
+    if (!pm) continue
+    for (const base of site) {
+      out.push({ ...base, backendPort: Number(pm[1]), path: path || '/', url: joinProxyUrl(base.url, path), source: 'caddy' })
+    }
+  }
+  return out
+}
+
+const ADMIN_OK = new Set([200, 301, 302, 303, 307, 308, 401, 403])
+
+/** /admin 是否是真入口：SPA 兜底会把任意路径都返回 200 + 同一份 index.html，需与随机路径对比排除 */
+function hasAdminProbe(p) {
+  if (!p || !ADMIN_OK.has(p.admin.code)) return false
+  if (p.admin.code === 401 || p.admin.code === 403) return true
+  if (p.admin.code >= 300 && p.admin.code < 400) return true
+  return !(p.random.code === p.admin.code && p.random.size === p.admin.size && p.random.type === p.admin.type)
+}
+
+/** 带退避重试的远程主机发现：连接失败/超时/输出中断自动重试，仍失败返回 { error } */async function discoverRemoteHost(host, doFetch, now) {
   if (host.authType === 'password') {
     return { error: '该主机使用密码认证，自动探测需要密钥（BatchMode）；请在监控设置改为密钥认证' }
   }
@@ -868,7 +977,7 @@ async function runProbe(NO_FETCH) {
   }
 
   /** 由目录路径 + 注解 + 归属结果组装一个 apps.json 条目 */
-  function buildEntry({ dirPath, host, meta, port, external, extraPorts, running, gitInfo, detected }) {
+  function buildEntry({ dirPath, host, meta, port, external, extraPorts, running, gitInfo, detected, autoUrl = '', links = [] }) {
     const isRemote = host.type !== 'local'
     const hostAddr = isRemote ? host.address : ''
     const group = String(host.group || '内网')
@@ -878,7 +987,13 @@ async function runProbe(NO_FETCH) {
     const hidden = Boolean(meta?.hidden || meta?.exclude)
     const appOnly = !kinds.includes('web')
     // 纯 APP / 小程序远程条目没有可访问网页：不要用端口拼出一个错误的本地链接
-    const url = String(meta?.url || '').trim() || ''
+    const url = String(meta?.url || (!appOnly ? autoUrl : '') || '').trim() || ''
+    const seenLinks = new Set()
+    const cleanLinks = links.filter((l) => {
+      if (!l?.url || seenLinks.has(l.url)) return false
+      seenLinks.add(l.url)
+      return true
+    })
     const dirName = path.basename(dirPath)
     return {
       id: meta?.id || dirName, // 全局唯一性在调用方统一处理
@@ -909,6 +1024,7 @@ async function runProbe(NO_FETCH) {
       ...(isRemote ? { location: String(meta?.location || '').trim() || group } : {}),
       ...(appOnly ? { appOnly: true } : {}),
       ...(url ? { url } : {}),
+      ...(cleanLinks.length ? { links: cleanLinks } : {}),
       ...(gitInfo ? { git: gitInfo } : { git: null }),
     }
   }
@@ -1009,6 +1125,7 @@ async function runProbe(NO_FETCH) {
     }
     const production = /公网|public/i.test(String(host.group || ''))
     const cwds = disc.cwds
+    const proxies = parseCaddyfile(disc.caddy, host.address)
     // 端口 → 归属目录（任一属主进程 cwd 命中）
     const attributed = new Map() // port -> dirPath
     const portExternal = new Map()
@@ -1027,6 +1144,17 @@ async function runProbe(NO_FETCH) {
       const candidates = []
       for (const [port, dirPath] of attributed) {
         if (dirPath === d.path) candidates.push({ port, external: portExternal.get(port) ?? false })
+      }
+      // Caddy/nginx 反代：把「公网入口 80/8443」映射回该目录的后端端口
+      const proxyMatches = proxies.filter((p) => candidates.some((c) => c.port === p.backendPort))
+      const rootProxy = proxyMatches.find((p) => p.path === '/')
+      const links = []
+      for (const p of proxyMatches) {
+        if (p.path && p.path !== '/') {
+          if (/admin/i.test(p.path)) links.push({ label: '后台', url: p.url })
+        } else if (hasAdminProbe(disc.adminProbes.get(p.backendPort))) {
+          links.push({ label: '后台', url: joinProxyUrl(p.url, '/admin') })
+        }
       }
       // 远程应用把注解访问地址的端口视作期望端口锚定：对外入口常由 nginx 等托管（无进程 cwd 归属），
       // 仅按 cwd 归属会选到仅本机的后端端口（如 Flask 127.0.0.1:5000 而非 nginx :80）
@@ -1049,6 +1177,12 @@ async function runProbe(NO_FETCH) {
           external: portExternal.get(expected) ?? true,
           extraPorts: candidates.filter((c) => c.external).map((c) => c.port),
         }
+      } else if (rootProxy) {
+        picked = {
+          port: rootProxy.port,
+          external: true,
+          extraPorts: candidates.filter((c) => c.external && c.port !== rootProxy.port).map((c) => c.port),
+        }
       } else {
         picked = pickPort(candidates, expected)
         // 没有归属端口也没有可锚定的期望端口时保持空（避免 ":—" 由前端兜底）
@@ -1058,6 +1192,7 @@ async function runProbe(NO_FETCH) {
         dirPath: d.path, host, meta,
         port: picked.port, external: picked.external, extraPorts: picked.extraPorts,
         running, gitInfo: gitInfoFromDiscover(d, now, production), detected,
+        autoUrl: rootProxy?.url || '', links,
       }))
     }
   }

@@ -150,6 +150,7 @@ systemctl enable --now my-homepage-probe.timer my-homepage-probe-quick.timer
 - **部署位置** `env`：本机应用固定显示「本机」（蓝色）；`remoteApps` 中 `lan` 显示「外机」（绿色，局域网其他主机），`public` 显示「公网」（橙色，云服务器）。
 - **HTTPS** `https`：本机应用可在设置面板勾选「使用 HTTPS」，首页访问链接会拼成 `https://<当前主机名>:<端口>`；配置对应 `"https": true`，缺省为 `false`（http）。远程应用直接使用配置的 `url`，不需要该字段。
 - **反向代理 / 公网域名**：应用由 nginx / Caddy 反代时（例如 `浏览器 → Caddy:80 → 127.0.0.1:19002`），填 `url`（公网入口，如 `http://wedding.xiaodui.top`）和 `expectedPort`（反代入口端口，如 `80`）。探测会锚定该入口端口并标记 `external: true`，首页显示公网入口端口而不是后端回环端口，点击跳转使用 `url`；配置 `url` 后不再显示「仅本机」。HTTPS 入口用 `https://域名`，`expectedPort` 填 `443` 或省略（由 URL 自动推导）。设置面板对应「访问页面 URL」和「期望端口」两项。
+- **反代自动识别**：公网/远程主机发现时会读取 `/etc/caddy/Caddyfile` 与 `/etc/caddy/conf.d/*`，把 `reverse_proxy 127.0.0.1:<端口>` 映射回对应应用目录，自动补全公网入口域名与端口并标记 `external`，无需逐个手填 `url`。同时会探测后端 `/admin`：只有与随机路径响应不同（排除 SPA 把任意路径都返回同一个 index.html）才认定为真后台，首页显示「后台 ↗」。手动配置的 `url` / `expectedPort` 优先级更高；nginx 主机目前可继续用手动配置标注。
 
 配置缺省时自动推断：旧字段 `type: "app"` 的条目默认 `["app"]`，其余默认 `["web"]`；部署位置按所在区块推断。技术栈字段留空时显示自动识别结果，手动填写后以手动值为准。例如既有网页又有 APK 的应用可同时勾选 Web 与 APP，仍会探测 Web；电视/CLI 不勾 Web 时按离线应用处理。
 

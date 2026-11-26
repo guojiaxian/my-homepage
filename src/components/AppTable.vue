@@ -144,16 +144,27 @@ async function copyDir(app) {
             <span class="desc" :title="app.description">{{ app.description }}</span>
           </td>
           <td>
-            <span v-if="app.appOnly" class="text-muted" title="该应用无 Web 服务入口">—</span>
+            <span v-if="app.appOnly && !app.links?.length" class="text-muted" title="该应用无 Web 服务入口">—</span>
+            <template v-else-if="!app.appOnly">
+              <a
+                v-if="hasUrl(app)"
+                class="port-link"
+                :href="buildAppUrl(app)"
+                target="_blank"
+                rel="noopener"
+                :title="buildAppUrl(app)"
+              >:{{ portText(app) }} <span aria-hidden="true">↗</span></a>
+              <span v-else class="port-link muted" title="未监听，不可访问">:{{ portText(app) }}</span>
+            </template>
             <a
-              v-else-if="hasUrl(app)"
-              class="port-link"
-              :href="buildAppUrl(app)"
+              v-for="link in (app.links || [])"
+              :key="link.url"
+              class="port-link admin-link"
+              :href="link.url"
               target="_blank"
               rel="noopener"
-              :title="buildAppUrl(app)"
-            >:{{ portText(app) }} <span aria-hidden="true">↗</span></a>
-            <span v-else class="port-link muted" title="未监听，不可访问">:{{ portText(app) }}</span>
+              :title="link.url"
+            >{{ link.label }} <span aria-hidden="true">↗</span></a>
             <span v-if="app.extraPorts?.length" class="extra-ports mono">+{{ app.extraPorts.join(', ') }}</span>
             <span v-if="app.port && !app.external && !app.url" class="tag neutral" title="该服务仅监听 127.0.0.1，仅本机可访问">仅本机</span>
           </td>

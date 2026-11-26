@@ -619,6 +619,13 @@ button {
   cursor: default;
 }
 
+.port-link + .port-link { margin-left: 6px; }
+
+.port-link.admin-link {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
 .copyable {
   cursor: copy;
 }

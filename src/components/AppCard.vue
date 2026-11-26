@@ -93,15 +93,26 @@ async function copyDir(app) {
       <div class="card-facts">
         <div class="fact">
           <span class="fact-label">访问</span>
-          <span v-if="app.appOnly" class="text-muted" title="该应用无 Web 服务入口">—</span>
+          <span v-if="app.appOnly && !app.links?.length" class="text-muted" title="该应用无 Web 服务入口">—</span>
+          <template v-else-if="!app.appOnly">
+            <a
+              v-if="hasUrl(app)"
+              class="port-link"
+              :href="buildAppUrl(app)"
+              target="_blank"
+              rel="noopener"
+            >:{{ portText(app) }} ↗</a>
+            <span v-else class="port-link muted">:{{ portText(app) }}</span>
+          </template>
           <a
-            v-else-if="hasUrl(app)"
-            class="port-link"
-            :href="buildAppUrl(app)"
+            v-for="link in (app.links || [])"
+            :key="link.url"
+            class="port-link admin-link"
+            :href="link.url"
             target="_blank"
             rel="noopener"
-          >:{{ portText(app) }} ↗</a>
-          <span v-else class="port-link muted">:{{ portText(app) }}</span>
+            :title="link.url"
+          >{{ link.label }} ↗</a>
           <span v-if="app.extraPorts?.length" class="mono extra-ports">+{{ app.extraPorts.join(', ') }}</span>
           <span v-if="app.port && !app.external && !app.url" class="tag neutral">仅本机</span>
         </div>
