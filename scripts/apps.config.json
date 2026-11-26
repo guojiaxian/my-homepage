@@ -349,6 +349,23 @@
       "location": "公网",
       "name": "顺风·账本-微信小程序",
       "description": "顺风·账本微信小程序版，云端同步服务部署在阿里云公网 8788；小程序端基于 openid 多用户隔离与 rev 乐观锁同步。"
+    },
+    {
+      "id": "aliyun-wedding-plan",
+      "kinds": [
+        "web"
+      ],
+      "env": "public",
+      "github": "",
+      "tags": [],
+      "icon": "☁️",
+      "host": "47.95.140.199",
+      "directory": "/root/applications/wedding-plan",
+      "url": "http://wedding.xiaodui.top",
+      "expectedPort": 80,
+      "location": "公网",
+      "name": "备婚计划-公网版",
+      "description": "新人的专属备婚工具网站：婚礼倒计时、预算规划、物品清单、筹备任务、当天流程、座位排布与宾客礼金管理，电脑 / 手机 / 平板均可使用。"
     }
   ],
   "page": {
@@ -366,6 +383,7 @@
     "storage-monitor",
     "log-gpt-agent",
     "time-logger",
+    "aliyun-wedding-plan",
     "wedding-plan",
     "study-log-cloud",
     "study-log",

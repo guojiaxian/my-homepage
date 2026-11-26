@@ -960,6 +960,7 @@ node .verify/shot-cmpall.cjs     # 目录对比默认全选 + 自刷不勾回 + 
 - **内存标称容量**：`MemTotal` 是内核可用内存，会少 1–2GB（本机 30837MB）。`nominalMemGb()` 向上取常见内存档位 `[1,2,4,6,8,12,16,24,32,48,64,...]`，本机显示 32GB、NetWatch 8GB、阿里云 2GB；不要再直接 `Math.round(totalMb/1024)`。
 - **monitor-server.mjs 改动必须重启**：`systemctl restart my-homepage-monitor`（改 `monitor.config.json` 才是热加载）。
 - **应用中心 ↔ 监控中心的对应关系（本机目录单向 + 可选双向同步）**：应用中心 `apps[].directory`（且 `exclude` 不为 true）会作为**本机主机**的自动跟踪目录并入监控（`homepageDirs`）；`remoteApps` 默认不会自动变成监控主机，远程主机需在监控设置里单独添加并配置该机目录——**2026-11-11 起勾选 `monitorSync` / `appSync` 可双向同步（见 §17）**。`monitor-server.mjs` 已监听 `scripts/apps.config.json`（600ms 防抖），设置页新增/删除/隐藏应用后自动 `reloadHomepageDirs()`，下一个 5s 采集周期生效，无需重启网关；日志出现「主页应用目录热加载完成」。反向的唯一“自动出现”来自主页端口探测：目录在 `/root/applications` 下且有监听端口的应用会被应用中心自动发现为「待补充」，与监控配置无关。
+- **反代应用的端口/域名**：`url` + `expectedPort` 是反代入口的锚点。备婚计划-公网版由 `Caddy:80 → 127.0.0.1:19002`，配置 `url:"http://wedding.xiaodui.top"`、`expectedPort:80` 后，探测把 80（Caddy，非应用 cwd 归属）选为主端口并 `external:true`，不再显示后端 19002 / 「仅本机」；`portText()` 在配置 `url` 时直接取 URL 的入口端口（http→80、https→443 或显式端口），AppCard/AppTable 的「仅本机」在 `url` 存在时也不再显示。Caddy 的 HTTPS 入口参考：`https://xiaodui.top:8443 → 127.0.0.1:8788`，对应配置 `url:"https://xiaodui.top:8443"`、`expectedPort:8443`。
 - **验证方式**：Playwright 从 `data/monitor/sessions.json` 注入 `mh_mon` Cookie（只读），轮询页用 `domcontentloaded` + `waitForSelector`；本轮截图脚本在 `/tmp`，项目内保留 `.verify/` 截图（u1–u5、nw-cpu、dirs-ui 等）。
 
 ### 16.3 本轮涉及文件

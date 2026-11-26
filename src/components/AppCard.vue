@@ -103,7 +103,7 @@ async function copyDir(app) {
           >:{{ portText(app) }} ↗</a>
           <span v-else class="port-link muted">:{{ portText(app) }}</span>
           <span v-if="app.extraPorts?.length" class="mono extra-ports">+{{ app.extraPorts.join(', ') }}</span>
-          <span v-if="app.port && !app.external" class="tag neutral">仅本机</span>
+          <span v-if="app.port && !app.external && !app.url" class="tag neutral">仅本机</span>
         </div>
         <div class="fact">
           <span class="fact-label">{{ app.remote ? '位置' : '目录' }}</span>

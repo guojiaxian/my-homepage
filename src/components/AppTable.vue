@@ -155,7 +155,7 @@ async function copyDir(app) {
             >:{{ portText(app) }} <span aria-hidden="true">↗</span></a>
             <span v-else class="port-link muted" title="未监听，不可访问">:{{ portText(app) }}</span>
             <span v-if="app.extraPorts?.length" class="extra-ports mono">+{{ app.extraPorts.join(', ') }}</span>
-            <span v-if="app.port && !app.external" class="tag neutral" title="该服务仅监听 127.0.0.1，仅本机可访问">仅本机</span>
+            <span v-if="app.port && !app.external && !app.url" class="tag neutral" title="该服务仅监听 127.0.0.1，仅本机可访问">仅本机</span>
           </td>
           <td>
             <div v-if="app.remote" class="dir-stack">

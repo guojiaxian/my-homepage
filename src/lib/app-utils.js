@@ -102,8 +102,14 @@ export function envInfo(app) {
   return { cls: 'lan', label: '本机', color: 'var(--accent)' }
 }
 
-/** 显示用端口文本：优先实际探测端口，未监听时展示期望端口 */
+/** 显示用端口文本：配置了访问 URL 时以 URL 的入口端口为准（反代场景不显示后端回环端口） */
 export function portText(app) {
+  if (app.url) {
+    try {
+      const u = new URL(app.url)
+      return Number(u.port) || (u.protocol === 'https:' ? 443 : 80)
+    } catch { /* URL 非法时退回探测端口 */ }
+  }
   return app.port ?? app.expectedPort ?? '—'
 }
 
