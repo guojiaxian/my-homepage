@@ -34,7 +34,6 @@
       "group": "内网",
       "mode": "ssh",
       "address": "10.8.11.4",
-      "appRoot": "/root/applications",
       "terminal": {
         "host": "127.0.0.1",
         "port": 22,
@@ -42,6 +41,7 @@
         "authType": "key",
         "keyPath": "/root/.ssh/id_rsa"
       },
+      "appRoot": "/root/applications",
       "trackedDirs": []
     },
     {
@@ -86,7 +86,7 @@
     },
     {
       "id": "aliyun",
-      "name": "StudyLog-云端",
+      "name": "阿里云",
       "type": "ssh",
       "group": "公网",
       "mode": "ssh",
