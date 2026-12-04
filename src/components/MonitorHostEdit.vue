@@ -23,6 +23,13 @@ const provSteps = ref([])
 const provTip = ref('')
 const provTipCls = ref('ok')
 async function doProvision() {
+  /* 草稿模式绝不能直接调 provision：该接口会立即写 config.hosts 并安装 Agent，
+     用户点「取消」也无法回滚。必须先「完成」→「保存配置」，再在直连编辑里部署。 */
+  if (!props.direct) {
+    provTip.value = '草稿模式不会执行部署：请先点「完成」并「保存配置」，再重新打开主机执行自动部署'
+    provTipCls.value = 'bad'
+    return
+  }
   if (!props.host.address) { provTip.value = '请先填写目标机地址'; provTipCls.value = 'bad'; return }
   if (!props.host.username) { provTip.value = '请先填写用户名'; provTipCls.value = 'bad'; return }
   if (!provPw.value) { provTip.value = '请输入目标机密码'; provTipCls.value = 'bad'; return }
@@ -68,6 +75,7 @@ const installCmd = ref('')
 const installTip = ref('')
 const installBusy = ref(false)
 async function genInstall() {
+  if (!props.direct) { installTip.value = '草稿模式：请先保存配置，再重新打开主机生成安装命令'; return }
   installBusy.value = true
   installTip.value = ''
   try {
@@ -214,10 +222,14 @@ async function toggleDirHidden(d) {
                 placeholder="目标机密码"
                 autocomplete="new-password"
                 style="flex:1;margin:0"
+                :disabled="!direct"
                 @keydown.enter="doProvision"
               />
-              <button class="mini-btn" :disabled="provBusy" @click="doProvision">{{ provBusy ? '部署中…' : '自动安装 Agent 并配置免密' }}</button>
+              <button class="mini-btn" :disabled="provBusy || !direct" :title="direct ? '' : '草稿模式：保存配置后才能自动部署'" @click="doProvision">{{ provBusy ? '部署中…' : '自动安装 Agent 并配置免密' }}</button>
             </div>
+            <p v-if="!direct" class="sub" style="color:var(--text-2)">
+              草稿模式不会执行部署（避免未保存就生效）：请先「完成」并「保存配置」，再重新打开主机自动部署。
+            </p>
             <ol v-if="provSteps.length" class="prov-steps">
               <li v-for="(st, i) in provSteps" :key="i">{{ st }}</li>
             </ol>
@@ -256,7 +268,7 @@ async function toggleDirHidden(d) {
             </div>
             <div class="dir-row">
               <span class="d-path">{{ installCmd || '尚未生成安装命令' }}</span>
-              <button class="mini-btn" :disabled="installBusy" @click="installCmd ? copyInstall() : genInstall()">
+              <button class="mini-btn" :disabled="installBusy || !direct" :title="direct ? '' : '草稿模式：保存配置后才能生成'" @click="installCmd ? copyInstall() : genInstall()">
                 {{ installBusy ? '生成中…' : installCmd ? '复制' : '生成安装命令' }}
               </button>
             </div>
