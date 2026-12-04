@@ -308,9 +308,6 @@ async function toggleDirHidden(d) {
                 {{ host.mode === 'agent' ? '自动配置并安装 Agent' : '自动配置 SSH 免密' }}
               </button>
             </div>
-            <p v-if="isNew && !direct" class="sub">
-              点击底部「完成」后才开始：{{ host.mode === 'agent' ? '生成密钥、写入 authorized_keys、安装 Agent' : '生成密钥、写入 authorized_keys、验证免密并首次采集' }}。
-            </p>
             <p v-if="provTip" class="sub" :style="{ color: provTipCls === 'ok' ? 'var(--green)' : 'var(--red)' }">{{ provTip }}</p>
           </div>
           <p v-if="host.note" class="sub">{{ host.note }}</p>
@@ -336,7 +333,6 @@ async function toggleDirHidden(d) {
               <span class="d-src">主机目录</span>
               <button class="mini-btn danger" @click="delDir(di)">移除</button>
             </div>
-            <p v-if="!inheritedDirs.length && !(host.trackedDirs || []).length" class="sub">暂无跟踪目录（设置上方「应用探测目录」后自动发现）</p>
             <button class="mini-btn" @click="addDir">＋添加该主机目录</button>
           </div>
 
@@ -356,13 +352,9 @@ async function toggleDirHidden(d) {
           <p v-if="host.type === 'ssh' && host.mode !== 'agent'" class="sub cred-tip">
             密钥由中心自动生成并分发，无需填写私钥路径；目标机密码仅用于本次免密引导，成功后加密存档备用。
           </p>
-          <p v-if="host.type === 'ssh' && host.mode === 'agent'" class="sub cred-tip">
-            密钥由中心自动生成并分发；Agent 模式下终端仍走 SSH，数据推送断流 >70 秒会显示离线。
-          </p>
         </div>
         <div class="mhe-foot">
           <span v-if="err" class="err-tip">{{ err }}</span>
-          <span v-else-if="!direct" class="sub">点击「完成」后开始自动配置；密钥无需手填</span>
           <button v-if="deletable" class="mini-btn danger" @click="onDelete">删除此主机</button>
           <span class="grow" />
           <button v-if="direct" class="ghost-btn" @click="emit('close')">取消</button>
