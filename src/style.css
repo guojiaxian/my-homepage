@@ -23,17 +23,6 @@
   --shadow: 0 1px 3px rgb(16 24 40 / 0.06), 0 1px 2px rgb(16 24 40 / 0.04);
   --shadow-hover: 0 8px 24px rgb(16 24 40 / 0.1);
   --mono: ui-monospace, 'SF Mono', 'Cascadia Code', Menlo, Consolas, monospace;
-
-  /* 侧边栏（浅色主题下也保持深色，形成稳定锚点） */
-  --sidebar-w: 244px;
-  --side-bg: #0f172a;
-  --side-text: #94a3b8;
-  --side-text-strong: #f8fafc;
-  --side-muted: #64748b;
-  --side-border: rgb(255 255 255 / 0.08);
-  --side-hover: rgb(255 255 255 / 0.06);
-  --side-active-bg: rgb(68 147 248 / 0.16);
-  --side-active-text: #93c5fd;
 }
 
 html[data-theme='dark'] {
@@ -59,15 +48,6 @@ html[data-theme='dark'] {
   --purple-soft: #241a3a;
   --shadow: 0 1px 3px rgb(0 0 0 / 0.3);
   --shadow-hover: 0 8px 24px rgb(0 0 0 / 0.45);
-
-  --side-bg: #080d15;
-  --side-text: #8b98a9;
-  --side-text-strong: #e6edf3;
-  --side-muted: #5b6674;
-  --side-border: rgb(255 255 255 / 0.07);
-  --side-hover: rgb(255 255 255 / 0.05);
-  --side-active-bg: rgb(68 147 248 / 0.18);
-  --side-active-text: #9ec5ff;
 }
 
 /* ===== 全局 ===== */
@@ -107,220 +87,87 @@ button {
   color: inherit;
 }
 
-/* ===== 应用外壳与左侧导航 ===== */
-.app-shell {
-  min-height: 100vh;
+/* ===== 顶栏 ===== */
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  border-bottom: 1px solid var(--border);
 }
 
-.sidebar {
-  position: fixed;
-  inset: 0 auto 0 0;
-  z-index: 30;
-  width: var(--sidebar-w);
-  display: flex;
-  flex-direction: column;
-  padding: 20px 14px 16px;
-  overflow-y: auto;
-  color: var(--side-text);
-  background:
-    radial-gradient(120% 55% at 0% 0%, rgb(37 99 235 / 0.22), transparent 62%),
-    var(--side-bg);
-  border-right: 1px solid var(--side-border);
-}
-
-.side-brand {
+.topbar-inner {
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 0 24px;
+  height: 60px;
   display: flex;
   align-items: center;
-  gap: 11px;
-  padding: 2px 8px 24px;
-  color: var(--side-text-strong);
+  gap: 16px;
 }
 
-.side-brand:hover {
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 700;
+  font-size: 16px;
+  color: var(--text);
+}
+
+.brand:hover {
   text-decoration: none;
 }
 
 .brand-mark {
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
   display: grid;
   place-items: center;
-  flex: none;
-  background: linear-gradient(135deg, #3b82f6, #1d4ed8);
+  background: var(--accent);
   color: #fff;
-  box-shadow: 0 6px 18px rgb(37 99 235 / 0.35);
+  font-size: 14px;
 }
 
-.side-brand-text {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  line-height: 1.25;
-}
-
-.side-brand-text b {
-  font-size: 13.5px;
-  font-weight: 650;
-  letter-spacing: -0.01em;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.side-brand-text small {
-  margin-top: 2px;
-  font-size: 9px;
-  font-weight: 600;
-  letter-spacing: 0.16em;
-  color: var(--side-muted);
-}
-
-.side-section-label {
-  margin: 0 0 8px;
-  padding: 0 10px;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.14em;
-  color: var(--side-muted);
-  text-transform: uppercase;
-}
-
-.side-nav {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.side-item,
-.side-action {
-  position: relative;
+.topbar-actions {
+  margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 9px 10px;
-  border: 0;
-  border-radius: 9px;
-  background: transparent;
-  color: var(--side-text);
-  font: inherit;
-  font-size: 13.5px;
-  text-align: left;
+  gap: 8px;
+}
+
+/* 顶栏双标题：我的应用 / 监控中心，点击切换顶层视图 */
+.brand-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 2px;
+}
+
+.brand-tab {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 8px;
+  color: var(--text-2);
+  font-size: 14.5px;
+  font-weight: 600; /* 两档字重一致，避免激活态切换时标题宽度变化导致跳动 */
   cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease;
+  transition: color 0.15s ease, background 0.15s ease;
 }
 
-.side-item svg,
-.side-action svg {
-  flex: none;
-  opacity: 0.8;
+.brand-tab:hover {
+  color: var(--text);
+  background: var(--bg-hover);
 }
 
-.side-item:hover,
-.side-action:hover {
-  background: var(--side-hover);
-  color: var(--side-text-strong);
-  text-decoration: none;
-}
-
-.side-item.active {
-  background: var(--side-active-bg);
-  color: var(--side-active-text);
-  font-weight: 600;
-}
-
-.side-item.active::before {
-  content: '';
-  position: absolute;
-  left: -14px;
-  top: 50%;
-  width: 3px;
-  height: 18px;
-  border-radius: 0 3px 3px 0;
-  background: var(--accent);
-  transform: translateY(-50%);
-}
-
-.side-item.active svg {
-  opacity: 1;
-}
-
-.side-count {
-  margin-left: auto;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: rgb(255 255 255 / 0.08);
-  color: #cbd5e1;
-  font-size: 10.5px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.side-item.active .side-count {
-  background: rgb(255 255 255 / 0.12);
-  color: #dbeafe;
-}
-
-.side-spacer {
-  flex: 1;
-  min-height: 24px;
-}
-
-.side-meta {
-  margin: 0 4px 14px;
-  padding: 10px 12px;
-  border: 1px solid var(--side-border);
-  border-radius: 10px;
-  background: rgb(255 255 255 / 0.03);
-  color: var(--side-muted);
-  font-size: 11px;
-  line-height: 1.55;
-}
-
-.side-meta b {
-  display: block;
-  margin-bottom: 2px;
-  color: var(--side-text);
-  font-size: 10.5px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-}
-
-.side-footer {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  padding-top: 10px;
-  border-top: 1px solid var(--side-border);
-}
-
-.app-main {
-  min-height: 100vh;
-  margin-left: var(--sidebar-w);
-  display: flex;
-  flex-direction: column;
-}
-
-.mobile-bar {
-  display: none;
-}
-
-.mobile-brand {
-  font-size: 14px;
-  font-weight: 650;
-  letter-spacing: -0.01em;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.mobile-spacer {
-  flex: 1;
-}
-
-.sidebar-scrim {
-  display: none;
+.brand-tab.on {
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 
 /* 全站登录层：未鉴权时覆盖应用与监控两个视图 */
@@ -420,28 +267,26 @@ button {
 
 /* ===== 主体布局 ===== */
 .container {
-  width: 100%;
-  margin: 0;
-  padding: 0 36px;
-  flex: 1;
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 0 24px;
 }
 
 .hero {
-  padding: 38px 0 24px;
+  padding: 48px 0 28px;
 }
 
 .hero h1 {
   margin: 0 0 8px;
-  font-size: 28px;
+  font-size: 30px;
   line-height: 1.25;
-  letter-spacing: -0.025em;
+  letter-spacing: -0.02em;
 }
 
 .hero .sub {
   margin: 0;
   color: var(--text-2);
-  font-size: 13.5px;
-  max-width: 720px;
+  max-width: 640px;
 }
 
 .stats {
@@ -820,79 +665,16 @@ button {
 }
 
 /* ===== 响应式 ===== */
-@media (max-width: 900px) {
-  .sidebar {
-    transform: translateX(-100%);
-    transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
-    box-shadow: 24px 0 60px rgb(0 0 0 / 0.28);
-  }
-
-  .sidebar.open {
-    transform: translateX(0);
-  }
-
-  .sidebar-scrim {
-    display: block;
-    position: fixed;
-    inset: 0;
-    z-index: 29;
-    background: rgb(8 12 20 / 0.5);
-    backdrop-filter: blur(2px);
-  }
-
-  .app-main {
-    margin-left: 0;
-  }
-
-  .mobile-bar {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    position: sticky;
-    top: 0;
-    z-index: 25;
-    height: 56px;
-    padding: 0 16px;
-    background: color-mix(in srgb, var(--bg) 86%, transparent);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
-    border-bottom: 1px solid var(--border);
-  }
-
-  .container {
-    padding: 0 20px;
-  }
-
-  .hero {
-    padding: 26px 0 20px;
-  }
-
-  .hero h1 {
-    font-size: 25px;
-  }
-}
-
-@media (min-width: 901px) {
-  .sidebar-scrim {
-    display: none;
-  }
-}
-
 @media (max-width: 640px) {
   .hero {
-    padding: 22px 0 16px;
+    padding: 32px 0 20px;
   }
 
   .hero h1 {
-    font-size: 23px;
+    font-size: 24px;
   }
 
   .container {
-    padding: 0 14px;
-  }
-
-  .stat-chip {
-    padding: 4px 10px;
-    font-size: 12px;
+    padding: 0 16px;
   }
 }

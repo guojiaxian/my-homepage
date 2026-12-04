@@ -294,8 +294,8 @@ tr.dragging {
 }
 
 .col-desc {
-  width: 100%;
-  min-width: 260px;
+  max-width: 520px;
+  min-width: 220px;
 }
 
 .col-github {
