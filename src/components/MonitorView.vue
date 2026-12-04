@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { monApi, fmtMbs, fmtPct, fmtUptime } from '../lib/monitor-api.js'
+import { monApi, fmtPct, fmtUptime } from '../lib/monitor-api.js'
 import MonitorDetail from './MonitorDetail.vue'
 import MonitorSettings from './MonitorSettings.vue'
 import MonitorHostEdit from './MonitorHostEdit.vue'
@@ -434,8 +434,6 @@ function hostSubtitle(h) {
               </div>
             </div>
             <div class="hc-line">
-              <span title="1 分钟负载 / 核数"><i>负载</i><b>{{ h.snap.cpu?.load1 ?? '-' }}<em>/{{ h.snap.cpu?.loadPerCore ?? '-' }}核</em></b></span>
-              <span title="出 / 入流量 Mbps"><i>网络</i><b>↑{{ fmtMbs(h.snap.net?.outMbs) }}<em>↓{{ fmtMbs(h.snap.net?.inMbs) }}</em></b></span>
               <span title="运行时长"><i>运行</i><b>{{ fmtUptime(h.snap.uptimeSec) }}</b></span>
             </div>
             <div class="hc-foot">
