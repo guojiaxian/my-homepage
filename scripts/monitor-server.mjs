@@ -1256,77 +1256,171 @@ async function sshExecScript(creds, script, timeoutMs = 30_000) {
   } finally { try { conn.end(); } catch { /* 已关 */ } }
 }
 
-async function provisionHost(hostDraft, password, ip) {
-  const steps = [];
-  const draft = normalizeHost({ ...hostDraft, mode: 'ssh' });
-  if (!draft) throw new Error('主机配置无效（id 仅限字母数字-_，且必填）');
-  if (draft.type !== 'ssh') throw new Error('仅远程 SSH 主机支持自动部署');
-  if (!draft.address) throw new Error('缺少目标机地址');
-  if (!password) throw new Error('缺少目标机密码');
-  audit('provision_start', { host: draft.id, ip });
+/* ============================ 自动纳管（任务化） ============================ */
+const provisionJobs = new Map();
+const isPublicHost = (h) => /公网|public/i.test(String(h?.group || ''));
 
-  // 注意：saveConfig 末尾会 loadConfigSync() 重建 config.hosts，
-  // 因此每次改动都必须「重定位当前主机对象 → 改 → 立刻保存」，不能跨保存持有旧引用。
-  const upsert = (mut) => {
-    const i = config.hosts.findIndex((h) => h.id === draft.id);
-    const base = i >= 0 ? config.hosts[i] : normalizeHost({ ...draft });
-    if (i >= 0) config.hosts[i] = base; else config.hosts.push(base);
-    mut(base);
-    saveConfig({ hosts: config.hosts });
-    return config.hosts.find((h) => h.id === draft.id);
+function createProvisionJob(hostId, mode) {
+  const id = crypto.randomBytes(8).toString('hex');
+  const job = {
+    id, hostId, mode: mode === 'agent' ? 'agent' : 'ssh',
+    status: 'running', steps: [], current: '准备开始', error: '', warning: '',
+    host: null, startedAt: Date.now(), finishedAt: 0,
   };
-
-  // 1) 入库（部署期先用密码连接）
-  const saved0 = upsert((h) => {
-    h.name = draft.name; h.group = draft.group; h.mode = 'ssh';
-    h.address = draft.address; h.port = draft.port; h.username = draft.username;
-    h.authType = 'password'; delete h.keyPath; h.trackedDirs = h.trackedDirs || [];
+  provisionJobs.set(id, job);
+  const timer = setTimeout(() => provisionJobs.delete(id), 10 * 60_000);
+  if (timer.unref) timer.unref();
+  return job;
+}
+function jobStep(job, text) { job.steps.push(String(text)); job.current = ''; }
+function jobNow(job, text) { job.current = String(text); }
+function waitOnline(id, timeoutMs, since) {
+  return new Promise((resolve) => {
+    const deadline = Date.now() + timeoutMs;
+    const tick = () => {
+      const st = stateOf(id);
+      if (st.online && st.lastOk >= since) return resolve(true);
+      if (Date.now() >= deadline) return resolve(false);
+      setTimeout(tick, 1000);
+    };
+    tick();
   });
-  steps.push(`主机配置已保存（${saved0.id} @ ${saved0.address}）`);
+}
+async function cleanupAgent(creds, keyPath) {
+  const attempts = [];
+  if (keyPath) attempts.push({ ...creds, authType: 'key', keyPath });
+  attempts.push(creds);
+  const script = 'systemctl disable --now my-homepage-agent.service >/dev/null 2>&1 || true; rm -f /etc/systemd/system/my-homepage-agent.service /usr/local/bin/my-homepage-agent.sh; systemctl daemon-reload >/dev/null 2>&1 || true';
+  for (const c of attempts) {
+    try { await sshExecScript(c, script, 10_000); return; } catch { /* 尝试下一种认证 */ }
+  }
+}
 
-  // 2) 监控专用密钥（无则生成）
-  const { keyPath, created } = await sshKeygen(draft.id);
-  steps.push(created ? '已生成监控专用密钥 ed25519' : '复用已有监控专用密钥');
+async function runProvisionJob(job, hostDraft, password, ip) {
+  const draft = normalizeHost({ ...hostDraft, mode: hostDraft?.mode === 'agent' ? 'agent' : 'ssh' });
+  let prevHosts = null;
+  let prevCreds = null;
+  let committed = false;
+  let agentInstalled = false;
+  let wasAgent = false;
+  let keyPath = '';
+  let creds = null;
+  try {
+    if (!draft) throw new Error('主机配置无效（id 仅限字母数字-_，且必填）');
+    if (draft.type !== 'ssh') throw new Error('仅远程 SSH 主机支持自动配置');
+    if (!draft.address) throw new Error('缺少目标机地址');
+    if (!password) throw new Error('缺少目标机密码');
+    if (isPublicHost(draft) && draft.mode === 'agent') {
+      throw new Error('公网主机只允许 SSH 拉取，不能使用 Agent 推送');
+    }
+    job.mode = draft.mode;
+    audit('provision_start', { host: draft.id, mode: draft.mode, ip });
+    jobStep(job, `主机配置校验通过（${draft.mode === 'agent' ? 'Agent 推送' : 'SSH 拉取'}）`);
 
-  // 3) 一次 SSH（密码认证）：写免密公钥 + 直灌 agent 安装器
-  const pub = fs.readFileSync(keyPath + '.pub', 'utf8').trim();
-  const installer = buildAgentInstaller({ ...saved0, keyPath }, config.collect.remoteIntervalSec || 20);
-  const remoteScript = [
-    'set -e',
-    'mkdir -p ~/.ssh && chmod 700 ~/.ssh',
-    'touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys',
-    `grep -qF '${pub}' ~/.ssh/authorized_keys 2>/dev/null || echo '${pub}' >> ~/.ssh/authorized_keys`,
-    "cat > /tmp/.my-agent-install.sh <<'INSTALLER_EOF'",
-    installer,
-    'INSTALLER_EOF',
-    'sh /tmp/.my-agent-install.sh',
-    'rm -f /tmp/.my-agent-install.sh',
-  ].join('\n');
-  const creds = { ...getConnCreds(saved0), authType: 'password', _password: password };
-  const out = await sshExecScript(creds, remoteScript, 40_000);
-  const tail = out.trim().split('\n').pop().trim();
-  steps.push('免密公钥已写入 authorized_keys；agent 安装器已执行（' + tail.slice(0, 90) + '）');
+    prevHosts = JSON.parse(JSON.stringify(config.hosts));
+    prevCreds = JSON.parse(JSON.stringify(credentials));
+    wasAgent = prevHosts.some((h) => h.id === draft.id && h.mode === 'agent');
 
-  // 4) 免密验证（key 认证；验证后必须关闭连接，否则 keepalive 会长期挂着）
-  const verifyConn = await connectSSH({ ...creds, authType: 'key', keyPath }, 12_000);
-  try { verifyConn.end(); } catch { /* 已关 */ }
-  steps.push('免密登录验证通过（BatchMode，无密码）');
+    jobNow(job, '生成监控专用密钥…');
+    const kg = await sshKeygen(draft.id);
+    keyPath = kg.keyPath;
+    jobStep(job, kg.created ? '已生成监控专用密钥（ed25519，0600）' : '复用已有监控专用密钥');
 
-  // 5) 落盘 keyPath + 切换 Agent 推送模式；密码凭据加密存档备用
-  const saved = upsert((h) => {
-    h.keyPath = keyPath;
-    h.authType = 'key';
-    h.mode = 'agent';
-  });
-  credentials[draft.id] = { ...(credentials[draft.id] || {}), password: encSecret(password) };
-  saveCredentials();
-  steps.push('已切换为 Agent 推送模式 + 密码凭据加密存档（备用；不落明文不入 git）');
-  steps.push(`等待首次推送（≤${config.collect.remoteIntervalSec || 20}s）`);
+    const pub = fs.readFileSync(keyPath + '.pub', 'utf8').trim();
+    const keyScript = [
+      'set -e',
+      'mkdir -p ~/.ssh && chmod 700 ~/.ssh',
+      'touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys',
+      `grep -qF '${pub}' ~/.ssh/authorized_keys 2>/dev/null || echo '${pub}' >> ~/.ssh/authorized_keys`,
+    ].join('\n');
 
-  // 6) 立即触发一次采集管线（applyCollectors 已按新配置重建定时器）
-  applyCollectors();
-  audit('provision_ok', { host: saved.id, ip });
-  return { host: saved, steps };
+    creds = {
+      host: draft.address,
+      port: draft.port || 22,
+      username: draft.username || 'root',
+      authType: 'password',
+      _password: String(password),
+      _hostId: draft.id,
+    };
+
+    jobNow(job, `连接目标机 ${draft.address}:${draft.port || 22}…`);
+    let remoteScript = keyScript;
+    if (draft.mode === 'agent') {
+      const installer = buildAgentInstaller({ ...draft, keyPath }, config.collect.remoteIntervalSec || 20);
+      remoteScript += '\n' + installer;
+    }
+    await sshExecScript(creds, remoteScript, draft.mode === 'agent' ? 45_000 : 25_000);
+    jobStep(job, '公钥已写入目标机 ~/.ssh/authorized_keys');
+    if (draft.mode === 'agent') {
+      agentInstalled = true;
+      jobStep(job, 'Agent 已安装并启动（systemd）');
+    }
+
+    jobNow(job, '验证免密登录…');
+    const verifyConn = await connectSSH({ ...creds, authType: 'key', keyPath }, 12_000);
+    try { verifyConn.end(); } catch { /* 已关 */ }
+    jobStep(job, '免密登录验证通过（BatchMode，无密码）');
+
+    jobNow(job, '保存主机配置…');
+    const saved = normalizeHost({ ...draft, authType: 'key', keyPath, mode: draft.mode });
+    const existingIdx = prevHosts.findIndex((h) => h.id === saved.id);
+    const nextHosts = prevHosts.slice();
+    if (existingIdx >= 0) nextHosts[existingIdx] = saved; else nextHosts.push(saved);
+    credentials[saved.id] = { ...(credentials[saved.id] || {}), password: encSecret(String(password)) };
+    saveConfig({ hosts: nextHosts });
+    saveCredentials();
+    committed = true;
+    jobStep(job, '主机配置已保存，密码已加密存档备用');
+
+    if (draft.mode === 'ssh') {
+      const since = Date.now();
+      jobNow(job, '执行首次 SSH 采集…');
+      const ok = await waitOnline(saved.id, 30_000, since);
+      if (!ok) throw new Error('首次 SSH 采集失败：' + (stateOf(saved.id).error || '30 秒内未完成采集'));
+      jobStep(job, '首次 SSH 采集成功（SSH 拉取，无 Agent）');
+      /* 采集成功后才停用旧 Agent：若失败已回滚为 Agent 模式，不能把目标机上仍在工作的 Agent 删掉 */
+      await cleanupAgent(creds, keyPath);
+      jobStep(job, 'SSH 拉取模式：目标机 Agent 已停止并移除（如有）');
+    } else {
+      const since = Date.now();
+      const waitMs = Math.max(35_000, (config.collect.remoteIntervalSec || 20) * 2000 + 5000);
+      jobNow(job, `等待 Agent 首次推送（最多 ${Math.round(waitMs / 1000)} 秒）…`);
+      const ok = await waitOnline(saved.id, waitMs, since);
+      if (ok) {
+        jobStep(job, 'Agent 首次推送成功');
+      } else {
+        job.warning = `Agent 已安装，但 ${Math.round(waitMs / 1000)} 秒内未收到首次推送；主机已保存，可稍后重试`;
+        jobStep(job, '未收到 Agent 推送（主机已保留，可重试）');
+      }
+    }
+
+    job.host = config.hosts.find((h) => h.id === saved.id) || null;
+    job.status = job.warning ? 'warning' : 'done';
+    job.finishedAt = Date.now();
+    job.current = '';
+    audit('provision_ok', { host: saved.id, mode: draft.mode, warning: job.warning || undefined, ip });
+  } catch (e) {
+    const msg = String(e?.message || e);
+    try {
+      /* 原有 Agent 主机失败时保持目标机 Agent 不变，便于回滚后继续工作 */
+      if (agentInstalled && !wasAgent) await cleanupAgent(creds, keyPath);
+      if (committed && prevHosts) {
+        saveConfig({ hosts: prevHosts });
+        credentials = prevCreds || {};
+        saveCredentials();
+      } else if (prevCreds) {
+        credentials = prevCreds;
+        saveCredentials();
+        applyCollectors();
+      }
+    } catch { /* 回滚尽力而为 */ }
+    job.status = 'error';
+    job.error = msg;
+    job.current = '';
+    job.finishedAt = Date.now();
+    job.host = null;
+    audit('provision_fail', { host: draft?.id, mode: draft?.mode, error: msg.slice(0, 200), ip });
+  }
 }
 
 /* ============================ 终端网关（WS + ssh2 shell） ============================ */
@@ -1525,6 +1619,10 @@ async function route(req, res) {
     if (!hostId) { audit('agent_push_denied', { ip }); return sendJson(res, 401, { error: '无效 agent token' }); }
     const host = config.hosts.find((h) => h.id === hostId);
     if (!host) return sendJson(res, 404, { error: '主机不存在' });
+    if (host.mode !== 'agent') {
+      audit('agent_push_denied', { ip, host: host.id, reason: 'mode_not_agent' });
+      return sendJson(res, 409, { error: '该主机当前为 SSH 拉取模式，不接受 Agent 推送' });
+    }
     const text = await readBody(req, 512 * 1024);
     if (!text.trim()) return sendJson(res, 400, { error: '空载荷' });
     const st = stateOf(host.id);
@@ -1578,13 +1676,19 @@ async function route(req, res) {
     const body = await readJsonBody(req, res);
     if (!body) return;
     if (!body.host || !body.password) return sendJson(res, 400, { error: '缺少主机信息或密码' });
-    try {
-      const r = await provisionHost(body.host, String(body.password), ip);
-      return sendJson(res, 200, { ok: true, host: r.host, steps: r.steps });
-    } catch (e) {
-      audit('provision_fail', { ip, host: body.host?.id, error: String(e.message || e).slice(0, 200) });
-      return sendJson(res, 500, { error: String(e.message || e) });
+    const mode = body.host.mode === 'agent' ? 'agent' : 'ssh';
+    if (isPublicHost(body.host) && mode === 'agent') {
+      return sendJson(res, 400, { error: '公网主机只允许 SSH 拉取，不能使用 Agent 推送' });
     }
+    const job = createProvisionJob(String(body.host.id || ''), mode);
+    setImmediate(() => { runProvisionJob(job, body.host, String(body.password), ip).catch(() => {}); });
+    return sendJson(res, 202, { ok: true, jobId: job.id, mode });
+  }
+  const mProvisionJob = p.match(/^\/api\/monitor\/hosts\/provision\/([a-f0-9]{16})$/);
+  if (mProvisionJob && req.method === 'GET') {
+    const job = provisionJobs.get(mProvisionJob[1]);
+    if (!job) return sendJson(res, 404, { error: '任务不存在或已过期' });
+    return sendJson(res, 200, job);
   }
 
   if (p === '/api/monitor/password' && req.method === 'POST') {
@@ -1631,7 +1735,12 @@ async function route(req, res) {
       const norm = body.hosts.map(normalizeHost).filter(Boolean);
       const ids = new Set(norm.map(h => h.id));
       if (ids.size !== norm.length) return sendJson(res, 400, { error: '主机 id 重复' });
-      for (const h of norm) if (h.type === 'ssh' && !h.address) return sendJson(res, 400, { error: `主机 ${h.id} 缺少 address` });
+      for (const h of norm) {
+        if (h.type === 'ssh' && !h.address) return sendJson(res, 400, { error: `主机 ${h.id} 缺少 address` });
+        if (h.type === 'ssh' && isPublicHost(h) && h.mode === 'agent') {
+          return sendJson(res, 400, { error: `主机 ${h.id} 是公网主机，只允许 SSH 拉取，不能使用 Agent 推送` });
+        }
+      }
       patch.hosts = norm;
     }
     if (body.trackedDirs !== undefined) {

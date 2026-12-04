@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import { monApi } from '../lib/monitor-api.js'
 
 /* 单主机编辑弹窗，两处复用：
@@ -13,42 +13,115 @@ const props = defineProps({
   deletable: { type: Boolean, default: false },
   saving: { type: Boolean, default: false },
   err: { type: String, default: '' },
+  validate: { type: Function, default: null },
 })
-const emit = defineEmits(['close', 'save', 'del', 'saved', 'done'])
+const emit = defineEmits(['close', 'save', 'del', 'saved', 'done', 'provisioned'])
 
-/* ---------- 自动部署：密码 → 免密 + Agent 安装（中心代劳） ---------- */
+/* ---------- 自动配置：任务化，点「完成」后才开始 ---------- */
 const provPw = ref('')
-const provBusy = ref(false)
-const provSteps = ref([])
 const provTip = ref('')
-const provTipCls = ref('ok')
-async function doProvision() {
-  /* 草稿模式绝不能直接调 provision：该接口会立即写 config.hosts 并安装 Agent，
-     用户点「取消」也无法回滚。必须先「完成」→「保存配置」，再在直连编辑里部署。 */
-  if (!props.direct) {
-    provTip.value = '草稿模式不会执行部署：请先点「完成」并「保存配置」，再重新打开主机执行自动部署'
-    provTipCls.value = 'bad'
-    return
+const provTipCls = ref('bad')
+const jobOpen = ref(false)
+const jobId = ref('')
+const jobStatus = ref('') // running / done / warning / error
+const jobSteps = ref([])
+const jobCurrent = ref('')
+const jobError = ref('')
+const jobWarning = ref('')
+const jobHost = ref(null)
+let pollTimer = null
+
+function clearPoll() {
+  if (pollTimer) { clearTimeout(pollTimer); pollTimer = null }
+}
+onBeforeUnmount(clearPoll)
+
+function basicValidate(h) {
+  if (!String(h?.id || '').trim()) return '请填写主机标识 id'
+  if (!String(h?.name || '').trim()) return '请填写主机名称'
+  if (!String(h?.group || '').trim()) return '请选择分组'
+  if (h?.type === 'ssh') {
+    if (!String(h.address || '').trim()) return '请填写服务器地址'
+    const port = Number(h.port)
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return 'SSH 端口必须是 1–65535'
+    if (!String(h.username || '').trim()) return '请填写 SSH 用户名'
+    if (/公网|public/i.test(String(h.group)) && h.mode === 'agent') return '公网主机只允许 SSH 拉取'
   }
-  if (!props.host.address) { provTip.value = '请先填写目标机地址'; provTipCls.value = 'bad'; return }
-  if (!props.host.username) { provTip.value = '请先填写用户名'; provTipCls.value = 'bad'; return }
-  if (!provPw.value) { provTip.value = '请输入目标机密码'; provTipCls.value = 'bad'; return }
-  provBusy.value = true; provSteps.value = []; provTip.value = ''
+  return ''
+}
+
+async function startProvision() {
+  if (jobStatus.value === 'running') return
+  const err = basicValidate(props.host) || (props.validate ? props.validate(props.host) : '') || ''
+  if (err) { provTip.value = err; provTipCls.value = 'bad'; return }
+  if (!provPw.value) { provTip.value = '请输入目标机密码（仅用于本次自动配置）'; provTipCls.value = 'bad'; return }
+  provTip.value = ''
+  jobOpen.value = true
+  jobStatus.value = 'running'
+  jobSteps.value = []
+  jobCurrent.value = '正在创建任务…'
+  jobError.value = ''
+  jobWarning.value = ''
+  jobHost.value = null
   try {
     const r = await monApi('/api/monitor/hosts/provision', {
       method: 'POST',
       body: { host: JSON.parse(JSON.stringify(props.host)), password: provPw.value },
     })
-    provSteps.value = r.steps || []
-    if (r.host) Object.assign(props.host, r.host) // keyPath/mode 等同步回草稿
-    provPw.value = ''
-    provTip.value = '部署完成 ✓（免密与 Agent 均已配置，等待首个推送）'
-    provTipCls.value = 'ok'
-    emit('saved')
+    if (!r?.jobId) throw new Error('服务端未返回任务 id')
+    jobId.value = r.jobId
+    pollJob()
   } catch (e) {
-    provTip.value = '部署失败：' + e.message
-    provTipCls.value = 'bad'
-  } finally { provBusy.value = false }
+    jobStatus.value = 'error'
+    jobError.value = String(e.message || e)
+    jobCurrent.value = ''
+  }
+}
+
+function pollJob() {
+  clearPoll()
+  pollTimer = setTimeout(async () => {
+    try {
+      const r = await monApi(`/api/monitor/hosts/provision/${encodeURIComponent(jobId.value)}`)
+      jobSteps.value = Array.isArray(r.steps) ? r.steps : []
+      jobCurrent.value = r.current || ''
+      jobStatus.value = r.status || 'running'
+      jobError.value = r.error || ''
+      jobWarning.value = r.warning || ''
+      jobHost.value = r.host || null
+      if (r.status === 'running') pollJob()
+      else if (r.status === 'done' || r.status === 'warning') provPw.value = ''
+    } catch (e) {
+      jobStatus.value = 'error'
+      jobError.value = String(e.message || e)
+      jobCurrent.value = ''
+    }
+  }, 600)
+}
+
+function finishProvision() {
+  const h = jobHost.value
+  jobOpen.value = false
+  clearPoll()
+  if (h) emit('provisioned', h)
+}
+function dismissJob() {
+  jobOpen.value = false
+  jobStatus.value = ''
+  jobError.value = ''
+  jobWarning.value = ''
+  jobSteps.value = []
+  jobCurrent.value = ''
+}
+function retryProvision() {
+  dismissJob()
+  startProvision()
+}
+
+function onDoneClick() {
+  if (props.direct) { emit('close'); return }
+  if (!props.isNew) { emit('done'); return }
+  startProvision()
 }
 
 /* 分组下拉：保留历史自定义值，避免选择后丢失 */
@@ -57,15 +130,21 @@ const groupOptions = computed(() => {
   const g = String(props.host?.group || '').trim()
   return g && !base.includes(g) ? [...base, g] : base
 })
+const isPublicGroup = computed(() => /公网|public/i.test(String(props.host?.group || '')))
 
 /* 兜底：本机主机必须有 terminal 子对象（表单直接绑定其字段） */
 watch(
-  () => props.open,
-  (v) => {
-    if (v && props.host?.type === 'local' && !props.host.terminal) {
+  () => [props.open, props.host?.type, props.host?.group, props.isNew],
+  () => {
+    if (!props.open || !props.host) return
+    if (props.host.type === 'local' && !props.host.terminal) {
       props.host.terminal = { host: '127.0.0.1', port: 22, username: 'root', authType: 'key', keyPath: '' }
     }
-    if (v && props.host?.type === 'ssh' && !props.host.mode) props.host.mode = 'ssh'
+    if (props.host.type === 'ssh') {
+      const isPublic = /公网|public/i.test(String(props.host.group || ''))
+      if (isPublic) props.host.mode = 'ssh'
+      else if (!props.host.mode) props.host.mode = props.isNew ? 'agent' : 'ssh'
+    }
   },
   { immediate: true },
 )
@@ -183,17 +262,15 @@ async function toggleDirHidden(d) {
               <label class="fitem"><span>地址</span><input v-model="host.address" class="mono" placeholder="IP 或域名" /></label>
               <label class="fitem"><span>SSH 端口</span><input v-model.number="host.port" type="number" min="1" max="65535" /></label>
               <label class="fitem"><span>用户名</span><input v-model="host.username" placeholder="root" /></label>
-              <label class="fitem"><span>认证</span>
-                <select v-model="host.authType"><option value="key">密钥</option><option value="password">密码</option></select>
-              </label>
-              <label v-if="host.authType === 'key'" class="fitem span2"><span>私钥路径（0600）</span><input v-model="host.keyPath" class="mono" placeholder="/root/.ssh/id_rsa" /></label>
-              <div v-else class="fitem span2"><span>密码凭据</span><div class="cred-box">密码由「自动部署」或 CLI 加密保存，此处不显示明文。</div></div>
               <label class="fitem span2"><span>采集方式</span>
-                <select v-model="host.mode">
-                  <option value="ssh">SSH 拉取（中心每 20s 短连接采集，需密钥/凭据）</option>
-                  <option value="agent">Agent 推送（目标机常驻 agent，监控零 SSH 连接）</option>
+                <select v-model="host.mode" :disabled="isPublicGroup">
+                  <option value="ssh">SSH 拉取（中心主动连接目标机，适合公网服务器；不安装 Agent）</option>
+                  <option v-if="!isPublicGroup" value="agent">Agent 推送（目标机常驻 Agent 主动上报，适合内网服务器）</option>
                 </select>
               </label>
+              <p v-if="isPublicGroup" class="sub span2" style="margin:0">
+                公网主机固定使用 SSH 拉取，不安装 Agent。密钥由中心自动生成并分发，无需填写私钥路径。
+              </p>
             </template>
             <template v-else>
               <label class="fitem span2"><span>应用探测目录（该目录下每个子目录自动发现为一个应用；目录自身含 .git / package.json 等标记时视为单一应用）</span>
@@ -211,28 +288,29 @@ async function toggleDirHidden(d) {
             </template>
           </div>
 
-          <div v-if="host.type === 'ssh'" class="he-dirs">
+          <div v-if="host.type === 'ssh' && (isNew || direct)" class="he-dirs">
             <div class="sub" style="margin-bottom:4px">
-              自动部署：输入目标机密码，中心自动 SSH 完成——① 免密密钥分发 ② Agent 安装并启动 ③ 切换推送模式（密码仅本次使用，另加密存档备用）
+              自动配置密钥：{{ host.mode === 'agent'
+                ? '生成并分发密钥，然后安装 Agent；日常由 Agent 主动推送，SSH 仅用于终端与维护。'
+                : '只生成并分发密钥，不安装 Agent；由中心定时 SSH 拉取。' }}
             </div>
             <div class="dir-row" style="align-items:center">
               <input
                 v-model="provPw"
                 type="password"
-                placeholder="目标机密码"
+                placeholder="目标机密码（仅本次使用，成功后加密存档备用）"
                 autocomplete="new-password"
                 style="flex:1;margin:0"
-                :disabled="!direct"
-                @keydown.enter="doProvision"
+                :disabled="jobStatus === 'running'"
+                @keydown.enter="direct ? startProvision() : onDoneClick()"
               />
-              <button class="mini-btn" :disabled="provBusy || !direct" :title="direct ? '' : '草稿模式：保存配置后才能自动部署'" @click="doProvision">{{ provBusy ? '部署中…' : '自动安装 Agent 并配置免密' }}</button>
+              <button v-if="direct" class="mini-btn" :disabled="jobStatus === 'running'" @click="startProvision">
+                {{ host.mode === 'agent' ? '自动配置并安装 Agent' : '自动配置 SSH 免密' }}
+              </button>
             </div>
-            <p v-if="!direct" class="sub" style="color:var(--text-2)">
-              草稿模式不会执行部署（避免未保存就生效）：请先「完成」并「保存配置」，再重新打开主机自动部署。
+            <p v-if="isNew && !direct" class="sub">
+              点击底部「完成」后才开始：{{ host.mode === 'agent' ? '生成密钥、写入 authorized_keys、安装 Agent' : '生成密钥、写入 authorized_keys、验证免密并首次采集' }}。
             </p>
-            <ol v-if="provSteps.length" class="prov-steps">
-              <li v-for="(st, i) in provSteps" :key="i">{{ st }}</li>
-            </ol>
             <p v-if="provTip" class="sub" :style="{ color: provTipCls === 'ok' ? 'var(--green)' : 'var(--red)' }">{{ provTip }}</p>
           </div>
           <p v-if="host.note" class="sub">{{ host.note }}</p>
@@ -262,7 +340,7 @@ async function toggleDirHidden(d) {
             <button class="mini-btn" @click="addDir">＋添加该主机目录</button>
           </div>
 
-          <div v-if="host.type === 'ssh' && host.mode === 'agent'" class="he-dirs">
+          <div v-if="host.type === 'ssh' && host.mode === 'agent' && direct" class="he-dirs">
             <div class="sub" style="margin-bottom:4px">
               Agent 一键安装（在目标服务器以 root 执行；安装后监控数据由 agent 推送，SSH 仅用于打开终端）
             </div>
@@ -276,19 +354,48 @@ async function toggleDirHidden(d) {
           </div>
 
           <p v-if="host.type === 'ssh' && host.mode !== 'agent'" class="sub cred-tip">
-            远程主机推荐密钥认证：先 <code>ssh-copy-id -i &lt;keyPath&gt;.pub {{ host.username }}@{{ host.address || 'host' }}</code> 分发公钥；密码认证经 AES-256-GCM 加密存储（CLI：<code>node scripts/monitor-server.mjs --set-cred {{ host.id }} --password-stdin</code>）。
+            密钥由中心自动生成并分发，无需填写私钥路径；目标机密码仅用于本次免密引导，成功后加密存档备用。
           </p>
           <p v-if="host.type === 'ssh' && host.mode === 'agent'" class="sub cred-tip">
-            Agent 模式下终端仍走 SSH（复用下方认证方式）；监控数据推送断流 >70 秒会显示离线。
+            密钥由中心自动生成并分发；Agent 模式下终端仍走 SSH，数据推送断流 >70 秒会显示离线。
           </p>
         </div>
         <div class="mhe-foot">
           <span v-if="err" class="err-tip">{{ err }}</span>
-          <span v-else-if="!direct" class="sub">草稿模式：返回后由「保存配置」统一提交</span>
+          <span v-else-if="!direct" class="sub">点击「完成」后开始自动配置；密钥无需手填</span>
           <button v-if="deletable" class="mini-btn danger" @click="onDelete">删除此主机</button>
           <span class="grow" />
-          <button class="ghost-btn" @click="direct ? emit('close') : emit('done')">{{ direct ? '取消' : '完成' }}</button>
+          <button v-if="direct" class="ghost-btn" @click="emit('close')">取消</button>
+          <button v-else class="primary-btn" :disabled="jobStatus === 'running' || saving" @click="onDoneClick">
+            {{ isNew ? '完成并开始配置' : '完成' }}
+          </button>
           <button v-if="direct" class="primary-btn" :disabled="saving" @click="emit('save')">{{ saving ? '保存中…' : '保存' }}</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 自动配置进度：完成任务后展示，执行中不可关闭 -->
+    <div v-if="jobOpen" class="prov-mask">
+      <div class="prov-panel">
+        <h3>{{ jobStatus === 'error' ? '自动配置失败' : jobStatus === 'warning' ? '自动配置完成（有提示）' : jobStatus === 'done' ? '自动配置完成' : '正在自动配置…' }}</h3>
+        <p class="sub">
+          {{ host.mode === 'agent'
+            ? 'Agent 推送：生成密钥 → 写入 authorized_keys → 安装 Agent → 等待首次推送'
+            : 'SSH 拉取：生成密钥 → 写入 authorized_keys → 免密验证 → 首次采集（不安装 Agent）' }}
+        </p>
+        <ol class="job-steps">
+          <li v-for="(st, i) in jobSteps" :key="i"><span class="step-ok">✓</span>{{ st }}</li>
+          <li v-if="jobCurrent" class="step-running"><span class="step-spin" />{{ jobCurrent }}</li>
+        </ol>
+        <p v-if="jobWarning" class="job-warn">{{ jobWarning }}</p>
+        <p v-if="jobError" class="job-err">{{ jobError }}</p>
+        <div class="job-actions">
+          <template v-if="jobStatus === 'error'">
+            <button class="ghost-btn" @click="dismissJob">返回修改</button>
+            <button class="primary-btn" @click="retryProvision">重试</button>
+          </template>
+          <button v-else-if="jobStatus === 'done' || jobStatus === 'warning'" class="primary-btn" @click="finishProvision">完成</button>
+          <span v-else class="sub">执行中，请勿关闭…</span>
         </div>
       </div>
     </div>
@@ -350,6 +457,18 @@ code { font-family: var(--mono); font-size: 11.5px; background: var(--bg-hover);
 .primary-btn { border: 1px solid var(--accent); background: var(--accent); color: #fff; border-radius: 8px; padding: 6px 16px; font-size: 13.5px; cursor: pointer; }
 .primary-btn:hover { filter: brightness(1.06); }
 .primary-btn:disabled { opacity: 0.6; cursor: default; }
+.prov-mask { position: fixed; inset: 0; z-index: 95; background: rgb(0 0 0 / 0.5); backdrop-filter: blur(3px); display: flex; align-items: center; justify-content: center; padding: 24px; }
+.prov-panel { width: 520px; max-width: 100%; max-height: 88vh; overflow: auto; background: var(--bg); border: 1px solid var(--border); border-radius: 14px; padding: 18px 20px; box-shadow: var(--shadow-hover); }
+.prov-panel h3 { margin: 0 0 6px; font-size: 15px; }
+.job-steps { margin: 12px 0 6px; padding-left: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: var(--text); }
+.job-steps li { display: flex; align-items: center; gap: 8px; }
+.step-ok { color: var(--green); font-weight: 700; }
+.step-running { color: var(--accent); }
+.step-spin { width: 10px; height: 10px; border: 2px solid var(--accent-soft); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; flex: none; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.job-warn { color: var(--amber); font-size: 12.5px; line-height: 1.6; background: var(--amber-soft); border-radius: 8px; padding: 8px 10px; }
+.job-err { color: var(--red); font-size: 12.5px; line-height: 1.6; background: var(--red-soft); border-radius: 8px; padding: 8px 10px; }
+.job-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 14px; }
 @media (max-width: 560px) {
   .form-grid { grid-template-columns: 1fr; }
   .fitem.span2 { grid-column: auto; }

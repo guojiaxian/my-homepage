@@ -52,6 +52,7 @@ function validateHost(h, isNew) {
   if (cfg.hosts.some((x, i) => x.id === id && i !== idx)) return `主机标识 id「${id}」已存在`
   if (!String(h?.name || '').trim()) return '请填写主机名称'
   if (!String(h?.group || '').trim()) return '请选择分组'
+  if (h?.type === 'ssh' && /公网|public/i.test(String(h.group)) && h.mode === 'agent') return '公网主机只允许 SSH 拉取'
   if (h?.type === 'ssh') {
     if (!String(h.address || '').trim()) return '请填写服务器地址'
     const port = Number(h.port)
@@ -65,15 +66,21 @@ function validateHost(h, isNew) {
 function finishEdit() {
   const h = editorHost.value
   if (!h) return
-  const err = validateHost(h, !!newHost.value)
+  const err = validateHost(h, false)
   if (err) { editErr.value = err; return }
-  if (newHost.value) {
-    delete h._isNew
-    cfg.hosts.push(h)
-    newHost.value = null
-  }
+  /* 新增主机由子组件自动配置成功后 emit('provisioned')，这里只关闭已有主机 */
   editIdx.value = -1
   editErr.value = ''
+}
+function onProvisioned(host) {
+  if (!host?.id) return
+  const i = cfg.hosts.findIndex((h) => h.id === host.id)
+  if (i >= 0) cfg.hosts[i] = host
+  else cfg.hosts.push(host)
+  newHost.value = null
+  editIdx.value = -1
+  editErr.value = ''
+  ok(`主机 ${host.id} 已自动配置并生效`)
 }
 function removeEditingHost() {
   if (editIdx.value >= 0) delHost(editIdx.value)
@@ -102,7 +109,7 @@ async function load() {
 watch(() => props.open, (v) => { if (v) load() })
 
 function addHost() {
-  newHost.value = { id: 'host-' + Math.random().toString(36).slice(2, 6), name: '新主机', type: 'ssh', group: '内网', address: '', port: 22, username: 'root', authType: 'key', keyPath: '', trackedDirs: [], _isNew: true }
+  newHost.value = { id: 'host-' + Math.random().toString(36).slice(2, 6), name: '新主机', type: 'ssh', group: '内网', address: '', port: 22, username: 'root', mode: 'agent', authType: 'key', keyPath: '', trackedDirs: [], _isNew: true }
   editIdx.value = -1
   editErr.value = ''
 }
@@ -315,8 +322,10 @@ function evCls(ev) {
       :is-new="editorIsNew"
       :deletable="editorDeletable"
       :err="editErr"
+      :validate="validateHost"
       @close="closeEditor"
       @done="finishEdit"
+      @provisioned="onProvisioned"
       @del="removeEditingHost"
     />
   </Teleport>

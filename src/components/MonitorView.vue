@@ -270,6 +270,10 @@ async function openDirectEdit(h) {
     hostEdit.open = true
   } catch (e) { alert('加载配置失败：' + e.message) }
 }
+function onProvisionedDirect() {
+  hostEdit.open = false
+  onSaved()
+}
 async function saveDirectEdit() {
   const c = hostEdit.cfg
   if (!c) { hostEdit.open = false; return }
@@ -508,6 +512,7 @@ function hostSubtitle(h) {
       @close="hostEdit.open = false"
       @save="saveDirectEdit"
       @saved="onSaved"
+      @provisioned="onProvisionedDirect"
     />
     <!-- 终端抽屉：多窗格布局，关闭仅隐藏（现场保留），重开不重连 -->
     <div ref="termMaskEl" class="mon-term-mask" v-show="termOpen && !termFull" @click="hideDrawer()" />
