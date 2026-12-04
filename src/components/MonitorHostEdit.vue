@@ -348,10 +348,6 @@ async function toggleDirHidden(d) {
             </div>
             <p v-if="installTip" class="sub" :style="{ color: installTip.includes('复制') ? 'var(--green)' : 'var(--red)' }">{{ installTip }}</p>
           </div>
-
-          <p v-if="host.type === 'ssh' && host.mode !== 'agent'" class="sub cred-tip">
-            密钥由中心自动生成并分发，无需填写私钥路径；目标机密码仅用于本次免密引导，成功后加密存档备用。
-          </p>
         </div>
         <div class="mhe-foot">
           <span v-if="err" class="err-tip">{{ err }}</span>
