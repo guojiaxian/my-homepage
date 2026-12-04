@@ -26,8 +26,10 @@ const topView = ref(
     ? 'monitor'
     : 'apps',
 )
+const sidebarOpen = ref(false)
 function switchTop(v) {
   topView.value = v
+  sidebarOpen.value = false
 }
 watch(topView, (v) => {
   localStorage.setItem('my-homepage:topView', v)
@@ -391,53 +393,109 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <header class="topbar">
-    <div class="topbar-inner">
-      <a class="brand" href="./" @click.prevent="switchTop('apps')">
+  <div class="app-shell">
+    <!-- 左侧固定侧边栏：品牌、主导航与全局操作 -->
+    <aside class="sidebar" :class="{ open: sidebarOpen }">
+      <a class="side-brand" href="./" title="返回应用中心" @click.prevent="switchTop('apps')">
         <span class="brand-mark" aria-hidden="true">
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor">
             <rect x="0.5" y="0.5" width="6.5" height="6.5" rx="1.8" />
             <rect x="9" y="0.5" width="6.5" height="6.5" rx="1.8" />
             <rect x="0.5" y="9" width="6.5" height="6.5" rx="1.8" />
             <rect x="9" y="9" width="6.5" height="6.5" rx="1.8" opacity="0.55" />
           </svg>
         </span>
-        <span class="brand-tabs">
-          <span
-            class="brand-tab"
-            :class="{ on: topView === 'apps' }"
-            :title="page.heroTitle || '应用中心'"
-            @click.prevent.stop="switchTop('apps')"
-          >{{ page.heroTitle || '应用中心' }}</span>
-          <span
-            class="brand-tab"
-            :class="{ on: topView === 'monitor' }"
-            title="服务器监控看板与 Web 终端"
-            @click.prevent.stop="switchTop('monitor')"
-          >监控中心</span>
+        <span class="side-brand-text">
+          <b>{{ page.siteName || '我的应用导航' }}</b>
+          <small>PERSONAL CONSOLE</small>
         </span>
       </a>
-      <div class="topbar-actions">
-        <a
-          class="icon-btn"
-          href="https://github.com/guojiaxian"
-          target="_blank"
-          rel="noopener"
-          title="GitHub 主页"
+
+      <p class="side-section-label">工作台</p>
+      <nav class="side-nav" aria-label="主导航">
+        <button
+          type="button"
+          class="side-item"
+          :class="{ active: topView === 'apps' }"
+          :aria-current="topView === 'apps' ? 'page' : undefined"
+          @click="switchTop('apps')"
         >
-          <svg width="17" height="17" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-            <path
-              d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"
-            />
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="7.5" height="7.5" rx="1.8" />
+            <rect x="13.5" y="3" width="7.5" height="7.5" rx="1.8" />
+            <rect x="3" y="13.5" width="7.5" height="7.5" rx="1.8" />
+            <rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.8" />
           </svg>
+          <span>应用中心</span>
+          <span v-if="apps.length" class="side-count">{{ apps.length }}</span>
+        </button>
+        <button
+          type="button"
+          class="side-item"
+          :class="{ active: topView === 'monitor' }"
+          :aria-current="topView === 'monitor' ? 'page' : undefined"
+          @click="switchTop('monitor')"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 12h3.5L9 5.5l4.5 13L16 12h5" />
+          </svg>
+          <span>监控中心</span>
+        </button>
+      </nav>
+
+      <span class="side-spacer" />
+
+      <div class="side-meta">
+        <b>数据刷新</b>
+        端口每 3 分钟 · Git 每 5 分钟
+      </div>
+
+      <div class="side-footer">
+        <a class="side-action" href="https://github.com/guojiaxian" target="_blank" rel="noopener">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z" />
+          </svg>
+          <span>GitHub</span>
         </a>
-        <button class="icon-btn" :title="topView === 'monitor' ? '监控设置' : '设置'" @click="openSettings">
+        <button type="button" class="side-action" @click="openSettings">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+          </svg>
+          <span>{{ topView === 'monitor' ? '监控设置' : '站点设置' }}</span>
+        </button>
+        <button type="button" class="side-action" @click="toggleTheme">
+          <svg v-if="isDark" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4m11.4-11.4 1.4-1.4" />
+          </svg>
+          <svg v-else width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z" />
+          </svg>
+          <span>{{ isDark ? '切换浅色' : '切换深色' }}</span>
+        </button>
+      </div>
+    </aside>
+
+    <div v-if="sidebarOpen" class="sidebar-scrim" @click="sidebarOpen = false" />
+
+    <div class="app-main">
+      <!-- 移动端顶栏：侧边栏收进抽屉 -->
+      <div class="mobile-bar">
+        <button type="button" class="icon-btn" title="打开导航" aria-label="打开导航" @click="sidebarOpen = true">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <path d="M4 7h16M4 12h16M4 17h16" />
+          </svg>
+        </button>
+        <span class="mobile-brand">{{ page.siteName || '我的应用导航' }}</span>
+        <span class="mobile-spacer" />
+        <button type="button" class="icon-btn" :title="topView === 'monitor' ? '监控设置' : '设置'" @click="openSettings">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="3" />
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
           </svg>
         </button>
-        <button class="icon-btn" :title="isDark ? '切换浅色' : '切换深色'" @click="toggleTheme">
+        <button type="button" class="icon-btn" :title="isDark ? '切换浅色' : '切换深色'" @click="toggleTheme">
           <svg v-if="isDark" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
             <circle cx="12" cy="12" r="4" />
             <path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4m11.4-11.4 1.4-1.4" />
@@ -447,11 +505,9 @@ onBeforeUnmount(() => {
           </svg>
         </button>
       </div>
-    </div>
-  </header>
 
-  <main class="container">
-    <div v-show="topView === 'apps'">
+      <main class="container">
+        <div v-show="topView === 'apps'">
     <PageHero :title="page.heroTitle" :subtitle="page.heroSubtitle">
       <span class="stat-chip"><b>{{ apps.length }}</b> 个应用</span>
       <span class="stat-chip">
@@ -558,7 +614,9 @@ onBeforeUnmount(() => {
       @update:settings-open="monitorSettingsOpen = $event"
       @unauth="siteAuthed = false"
     />
-  </main>
+      </main>
+    </div>
+  </div>
 
   <!-- 全站登录层：覆盖应用与监控两个视图 -->
   <div v-if="!siteAuthed" class="site-login-mask">
