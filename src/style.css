@@ -99,9 +99,9 @@ button {
 }
 
 .topbar-inner {
-  max-width: 1440px;
+  max-width: 1600px;
   margin: 0 auto;
-  padding: 0 24px;
+  padding: 0 20px;
   height: 60px;
   display: flex;
   align-items: center;
@@ -267,9 +267,9 @@ button {
 
 /* ===== 主体布局 ===== */
 .container {
-  max-width: 1440px;
+  max-width: 1600px;
   margin: 0 auto;
-  padding: 0 24px;
+  padding: 0 20px;
 }
 
 .hero {
@@ -675,6 +675,10 @@ button {
   }
 
   .container {
+    padding: 0 16px;
+  }
+
+  .topbar-inner {
     padding: 0 16px;
   }
 }
