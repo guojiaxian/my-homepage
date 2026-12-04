@@ -99,7 +99,6 @@ button {
 }
 
 .topbar-inner {
-  max-width: 1440px;
   margin: 0 auto;
   padding: 0 24px;
   height: 60px;
@@ -267,7 +266,6 @@ button {
 
 /* ===== 主体布局 ===== */
 .container {
-  max-width: 1440px;
   margin: 0 auto;
   padding: 0 24px;
 }
