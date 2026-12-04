@@ -14,7 +14,7 @@ const props = defineProps({
   saving: { type: Boolean, default: false },
   err: { type: String, default: '' },
 })
-const emit = defineEmits(['close', 'save', 'del', 'saved'])
+const emit = defineEmits(['close', 'save', 'del', 'saved', 'done'])
 
 /* ---------- 自动部署：密码 → 免密 + Agent 安装（中心代劳） ---------- */
 const provPw = ref('')
@@ -287,7 +287,7 @@ async function toggleDirHidden(d) {
           <span v-else-if="!direct" class="sub">草稿模式：返回后由「保存配置」统一提交</span>
           <button v-if="deletable" class="mini-btn danger" @click="onDelete">删除此主机</button>
           <span class="grow" />
-          <button class="ghost-btn" @click="emit('close')">{{ direct ? '取消' : '完成' }}</button>
+          <button class="ghost-btn" @click="direct ? emit('close') : emit('done')">{{ direct ? '取消' : '完成' }}</button>
           <button v-if="direct" class="primary-btn" :disabled="saving" @click="emit('save')">{{ saving ? '保存中…' : '保存' }}</button>
         </div>
       </div>

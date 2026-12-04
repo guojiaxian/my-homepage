@@ -1,5 +1,5 @@
 <script setup>
-import { reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { monApi, fmtTime } from '../lib/monitor-api.js'
 import MonitorHostEdit from './MonitorHostEdit.vue'
 
@@ -11,6 +11,8 @@ const tipCls = ref('ok')
 const auditRows = ref([])
 const saving = ref(false)
 const editIdx = ref(-1) // 嵌套编辑弹窗：当前主机下标，-1 关闭
+const newHost = ref(null) // 新增主机草稿：点「完成」且校验通过后才加入 cfg.hosts
+const editErr = ref('')
 
 const cfg = reactive({
   hosts: [],
@@ -24,9 +26,65 @@ const cfg = reactive({
 function ok(msg) { tip.value = msg; tipCls.value = 'ok' }
 function bad(msg) { tip.value = msg; tipCls.value = 'bad' }
 
+const editorHost = computed(() => newHost.value || (editIdx.value >= 0 ? cfg.hosts[editIdx.value] : { type: 'ssh' }))
+const editorOpen = computed(() => !!newHost.value || editIdx.value >= 0)
+const editorIsNew = computed(() => !!newHost.value || !!(editIdx.value >= 0 && cfg.hosts[editIdx.value]?._isNew))
+const editorDeletable = computed(() => !newHost.value && editIdx.value >= 0 && cfg.hosts[editIdx.value]?.type === 'ssh')
+
+function openHost(i) {
+  newHost.value = null
+  editIdx.value = i
+  editErr.value = ''
+}
+function closeEditor() {
+  newHost.value = null
+  editIdx.value = -1
+  editErr.value = ''
+}
+watch(editorHost, () => { if (editErr.value) editErr.value = '' }, { deep: true })
+
+/** 主机必填校验：新增在「完成」时校验，保存配置前再全量校验一次 */
+function validateHost(h, isNew) {
+  const id = String(h?.id || '').trim()
+  if (!id) return '请填写主机标识 id'
+  if (!/^[A-Za-z0-9_-]+$/.test(id)) return '主机标识 id 只能包含字母、数字、-、_'
+  const idx = cfg.hosts.indexOf(h)
+  if (cfg.hosts.some((x, i) => x.id === id && i !== idx)) return `主机标识 id「${id}」已存在`
+  if (!String(h?.name || '').trim()) return '请填写主机名称'
+  if (!String(h?.group || '').trim()) return '请选择分组'
+  if (h?.type === 'ssh') {
+    if (!String(h.address || '').trim()) return '请填写服务器地址'
+    const port = Number(h.port)
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return 'SSH 端口必须是 1–65535'
+    if (!String(h.username || '').trim()) return '请填写 SSH 用户名'
+    if (h.authType === 'key' && h.keyPath && !String(h.keyPath).startsWith('/')) return '私钥路径必须是绝对路径'
+    if (h.appRoot && !String(h.appRoot).startsWith('/')) return '应用探测目录必须是绝对路径'
+  }
+  return ''
+}
+function finishEdit() {
+  const h = editorHost.value
+  if (!h) return
+  const err = validateHost(h, !!newHost.value)
+  if (err) { editErr.value = err; return }
+  if (newHost.value) {
+    delete h._isNew
+    cfg.hosts.push(h)
+    newHost.value = null
+  }
+  editIdx.value = -1
+  editErr.value = ''
+}
+function removeEditingHost() {
+  if (editIdx.value >= 0) delHost(editIdx.value)
+  closeEditor()
+}
+
 async function load() {
   tip.value = ''
   editIdx.value = -1
+  newHost.value = null
+  editErr.value = ''
   try {
     const c = await monApi('/api/monitor/config')
     const data = JSON.parse(JSON.stringify(c))
@@ -44,8 +102,9 @@ async function load() {
 watch(() => props.open, (v) => { if (v) load() })
 
 function addHost() {
-  cfg.hosts.push({ id: 'host-' + Math.random().toString(36).slice(2, 6), name: '新主机', type: 'ssh', group: '内网', address: '', port: 22, username: 'root', authType: 'key', keyPath: '', trackedDirs: [], _isNew: true })
-  editIdx.value = cfg.hosts.length - 1 // 创建后立即打开编辑弹窗
+  newHost.value = { id: 'host-' + Math.random().toString(36).slice(2, 6), name: '新主机', type: 'ssh', group: '内网', address: '', port: 22, username: 'root', authType: 'key', keyPath: '', trackedDirs: [], _isNew: true }
+  editIdx.value = -1
+  editErr.value = ''
 }
 function delHost(i) { cfg.hosts.splice(i, 1) }
 /* 主机顺序 = 主页主机卡顺序，随 hosts 数组一起 PUT 保存 */
@@ -76,6 +135,10 @@ function addDir() {
 function delDir(i) { cfg.trackedDirs.splice(i, 1) }
 
 async function save() {
+  for (const h of cfg.hosts) {
+    const err = validateHost(h, false)
+    if (err) { bad(`主机 ${h.id || '(未填写 id)'}：${err}`); return }
+  }
   saving.value = true
   try {
     await monApi('/api/monitor/config', {
@@ -135,7 +198,7 @@ function evCls(ev) {
               <button class="mini-btn add-btn" @click="addHost">＋ 添加主机</button>
             </h3>
             <div class="host-list">
-              <div v-for="(h, i) in cfg.hosts" :key="h.id" class="host-row" :class="{ open: editIdx === i }" @click="editIdx = i">
+              <div v-for="(h, i) in cfg.hosts" :key="h.id" class="host-row" :class="{ open: editIdx === i }" @click="openHost(i)">
                 <span class="hr-ico" :class="{ local: h.type === 'local' }">{{ h.type === 'local' ? '🖥' : '☁' }}</span>
                 <span class="hr-main">
                   <span class="hr-name">{{ h.name || h.id }} <small class="mono">{{ h.id }}</small></span>
@@ -245,14 +308,16 @@ function evCls(ev) {
       </div>
     </div>
 
-    <!-- 嵌套主机编辑弹窗（z-index 高于面板，草稿模式：修改留在 cfg，底部「保存配置」统一提交） -->
+    <!-- 嵌套主机编辑弹窗（z-index 高于面板）：新增先存在 newHost，点「完成」且校验通过才加入 cfg.hosts -->
     <MonitorHostEdit
-      :open="editIdx >= 0"
-      :host="editIdx >= 0 ? cfg.hosts[editIdx] : { type: 'ssh' }"
-      :is-new="!!(editIdx >= 0 && cfg.hosts[editIdx]?._isNew)"
-      :deletable="editIdx >= 0 && cfg.hosts[editIdx]?.type === 'ssh'"
-      @close="editIdx = -1"
-      @del="delHost(editIdx); editIdx = -1"
+      :open="editorOpen"
+      :host="editorHost"
+      :is-new="editorIsNew"
+      :deletable="editorDeletable"
+      :err="editErr"
+      @close="closeEditor"
+      @done="finishEdit"
+      @del="removeEditingHost"
     />
   </Teleport>
 </template>
